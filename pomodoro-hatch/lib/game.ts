@@ -19,6 +19,30 @@ export type Category = {
   group_name: string;
 };
 
+// Limits for the side panels. The server enforces them; the database has
+// matching checks (notes up to 5000 characters, to-do text 1 to 200).
+export const MAX_NOTES_LENGTH = 5000;
+export const MAX_TODOS = 50;
+export const MAX_TODO_LENGTH = 200;
+
+// One item on the to-do checklist.
+export type Todo = {
+  id: string;
+  text: string;
+  done: boolean;
+};
+
+// A finished (or recent) session, as the stats panel needs it. Times are ISO
+// text so the whole thing can be passed from server to browser.
+export type SessionSummary = {
+  id: string;
+  task: string | null;
+  status: string;
+  startedAt: string;
+  durationSeconds: number;
+  categories: { id: string; name: string }[];
+};
+
 // A snapshot of how warm the current egg is.
 export type EggSnapshot = {
   progress: number; // completed sessions so far

@@ -69,6 +69,13 @@ export async function startSession(
     ? [...new Set(categoryIds.filter((id) => typeof id === "string" && id))]
     : [];
 
+  // The task name is required too. Trim first, so a name made of spaces
+  // does not count as "named".
+  const cleanTask = typeof task === "string" ? task.trim().slice(0, 100) : "";
+  if (cleanTask.length === 0) {
+    return { ok: false, error: "Name your task first." };
+  }
+
   if (uniqueCategoryIds.length < MIN_CATEGORIES_PER_SESSION) {
     return { ok: false, error: "Pick at least one category." };
   }
@@ -126,14 +133,12 @@ export async function startSession(
   // (the start_focus_session function), so a session can never exist without
   // its categories. We do NOT send started_at. The database fills it in with
   // its own clock, so the browser cannot fake a start time.
-  const cleanTask = typeof task === "string" ? task.trim().slice(0, 100) : "";
-
   const { data: sessionId, error: insertError } = await admin.rpc(
     "start_focus_session",
     {
       p_user_id: userId,
       p_egg_id: eggId,
-      p_task: cleanTask || null,
+      p_task: cleanTask,
       p_duration: DURATION_SECONDS,
       p_category_ids: uniqueCategoryIds,
     },

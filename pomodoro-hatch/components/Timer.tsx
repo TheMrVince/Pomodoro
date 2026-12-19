@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import HatchScene from "@/components/HatchScene";
 import {
@@ -38,10 +39,17 @@ export default function Timer({
   initialEgg,
   initialSession,
   categories,
+  statsPanel,
+  toolsPanel,
 }: {
   initialEgg: EggSnapshot;
   initialSession: ActiveSession | null;
   categories: Category[];
+  // Server-rendered panels passed in as props, so this client component can
+  // place (and hide) them without owning their data. The stats hide while a
+  // session runs; the tools (to-do, notes) always show.
+  statsPanel: React.ReactNode;
+  toolsPanel: React.ReactNode;
 }) {
   // The server tells us how warm the egg is when the page loads. After that,
   // this state is updated whenever a session completes.
@@ -89,6 +97,7 @@ export default function Timer({
   // ever sent once (React can run effects twice while developing).
   const submittedRef = useRef<string | null>(null);
   const reduceMotion = useReducedMotion();
+  const router = useRouter();
 
   // A resumed session arrives as "time remaining". Once the page is in the
   // browser, turn that into an end timestamp using this device's clock.
@@ -134,6 +143,9 @@ export default function Timer({
 
     completeSession(sessionId).then((result) => {
       if (result.ok) {
+        // Re-fetch the page's server data so the side panels (today's focus,
+        // recent sessions) include the session that just finished.
+        router.refresh();
         setEggProgress({
           progress: result.progress,
           needed: result.sessionsNeeded,
@@ -176,6 +188,10 @@ export default function Timer({
   }
 
   async function start() {
+    if (task.trim().length === 0) {
+      setError("Name your task first.");
+      return;
+    }
     if (categoryIds.length < MIN_CATEGORIES_PER_SESSION) {
       setError("Pick at least one category.");
       return;
@@ -217,6 +233,10 @@ export default function Timer({
     setResumed(false);
   }
 
+  // Show the task as the title only while the session runs (and only if it
+  // has a name; sessions from before names were required may not).
+  const showTaskTitle = status === "running" && task.trim().length > 0;
+
   const progress = status === "done" ? 1 : 1 - remaining / durationMs;
 
   const wobble =
@@ -249,7 +269,7 @@ export default function Timer({
 
   const message =
     status === "idle"
-      ? "Name a task, then start a 30-minute session to warm your egg."
+      ? ""
       : status === "running"
         ? resumed
           ? "Welcome back. Your session is still going."
@@ -263,20 +283,46 @@ export default function Timer({
             : "Your timer finished.";
 
   return (
-    // Phones: one column, the page may scroll. Wider screens (md and up): two
-    // columns that fill exactly the space under the 3.5rem header, so the
-    // page itself never scrolls (the category list scrolls inside its box).
-    <section className="mx-auto flex min-h-[calc(100vh-3.5rem)] w-full max-w-md flex-col items-center justify-center gap-6 px-6 py-10 md:h-[calc(100dvh-3.5rem)] md:min-h-0 md:max-w-4xl md:flex-row md:gap-12 md:overflow-hidden md:py-4">
-      {/* LEFT: title, egg, clock, progress, status */}
-      <div className="flex w-full flex-col items-center gap-4 md:flex-1">
+    // A grid with three areas. From "xl" (1280px) up: task and categories on
+    // the left, the egg in the exact middle, stats, to-do and notes on the right.
+    // The middle column has a fixed width and the side columns are equal
+    // ("1fr"), so the egg stays centered however wide the window is, and the
+    // section fills the space under the 3.5rem header (no page scrollbar).
+    // Below xl the grid drops to 2 columns, then 1 on phones, and the page
+    // may scroll. The "order-" classes only change the VISUAL order.
+    <section className="mx-auto grid w-full max-w-[1500px] grid-cols-1 items-center gap-6 px-4 py-6 md:grid-cols-2 md:gap-x-12 xl:h-[calc(100dvh-3.5rem)] xl:grid-cols-[1fr_22rem_1fr] xl:gap-x-16 xl:gap-y-8 xl:overflow-hidden xl:py-4">
+      {/* RIGHT: today's focus, time by category, to-do, notes (from the page) */}
+      {/* While a session runs the stats step aside (hidden, not removed, so
+          they keep their state). The to-do and notes stay centered in the
+          column, with extra space between them. */}
+      <aside
+        aria-label="Your stats, to-do list and notes"
+        className="order-3 w-full max-w-xs justify-self-center md:col-span-2 xl:order-3 xl:col-span-1 xl:col-start-3 xl:row-start-1 xl:max-h-full xl:justify-self-start xl:overflow-y-auto"
+      >
+        <div
+          className={`flex flex-col ${status === "running" ? "gap-10" : "gap-4"}`}
+        >
+          <div className={status === "running" ? "hidden" : ""}>
+            {statsPanel}
+          </div>
+          {toolsPanel}
+        </div>
+      </aside>
+
+      {/* CENTER: title, egg, clock, progress, status */}
+      <div className="order-1 flex w-full flex-col items-center gap-4 xl:order-2 xl:col-start-2 xl:row-start-1">
+      {/* While running, the task name takes the title's place. Long names
+          get a smaller size and wrap, so they never push the egg around. */}
       <h1
-        className="text-2xl font-medium tracking-wide"
+        className={`max-w-full break-words text-center font-medium tracking-wide text-[#6E4A86] ${
+          showTaskTitle && task.trim().length > 24 ? "text-3xl" : "text-5xl"
+        }`}
         style={{ fontFamily: "var(--font-fredoka)" }}
       >
-        Hatch
+        {showTaskTitle ? task.trim() : "Hatch"}
       </h1>
 
-      <div className="relative w-full max-w-[320px] md:max-w-[min(320px,38dvh)]">
+      <div className="relative w-full max-w-[320px] xl:max-w-[min(320px,34dvh)]">
         <svg
           viewBox="0 0 320 320"
           className="h-auto w-full"
@@ -391,17 +437,55 @@ export default function Timer({
         </div>
       )}
 
+      {error && (
+        <p role="alert" className="text-center text-sm font-semibold text-[#9B2C2C]">
+          {error}
+        </p>
+      )}
+
+      {status === "running" ? (
+        <button
+          type="button"
+          onClick={giveUp}
+          className="rounded-full px-4 py-2 text-base font-semibold underline underline-offset-4 outline-none hover:text-[#6E4A86] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86]"
+        >
+          Give up
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={start}
+          disabled={starting}
+          className="rounded-full bg-[#6E4A86] px-12 py-4 text-2xl font-semibold text-white outline-none transition hover:bg-[#59396D] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86] disabled:opacity-60"
+        >
+          {starting
+            ? "Starting..."
+            : status === "done"
+              ? "Start another session"
+              : "Start session"}
+        </button>
+      )}
       </div>
 
-      {/* RIGHT: task, categories, start button */}
-      <div className="flex min-h-0 w-full max-w-xs flex-col items-center gap-4 md:max-h-full md:flex-1">
+      {/* LEFT: task and categories */}
+      {/* Hidden while a session runs: the task name is shown as the title
+          instead, and the categories are locked in anyway. Explicit column
+          numbers (col-start) keep the egg centered even while this is hidden. */}
+      <div
+        className={`order-2 min-h-0 w-full max-w-xs flex-col items-center gap-4 justify-self-center xl:order-1 xl:col-start-1 xl:row-start-1 xl:max-h-full xl:justify-self-end ${
+          status === "running" ? "hidden" : "flex"
+        }`}
+      >
         <div className="w-full">
           <label htmlFor="task" className="mb-1 block text-sm font-semibold">
-            Task
+            Task <span className="font-normal">(required)</span>
           </label>
           <input
             id="task"
             type="text"
+            required
+            aria-required="true"
+            maxLength={100}
             value={task}
             onChange={(e) => setTask(e.target.value)}
             disabled={status === "running"}
@@ -414,12 +498,26 @@ export default function Timer({
           disabled={status === "running"}
           className="flex min-h-0 w-full min-w-0 flex-col disabled:opacity-60"
         >
-          <legend className="mb-1 text-sm font-semibold">
-            Categories{" "}
-            <span className="font-normal">
-              (pick 1 to {MAX_CATEGORIES_PER_SESSION})
-            </span>
+          {/* The legend names the group for screen readers. The visible row
+              below repeats it so the Clear button can sit at the right. */}
+          <legend className="sr-only">
+            Categories (pick 1 to {MAX_CATEGORIES_PER_SESSION})
           </legend>
+          <div className="mb-1 flex items-center justify-between">
+            <span aria-hidden="true" className="text-sm font-semibold">
+              Categories{" "}
+              <span className="font-normal">
+                (pick 1 to {MAX_CATEGORIES_PER_SESSION})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setCategoryIds([])}
+              className="rounded-full bg-[#6E4A86] px-3 py-1 text-xs font-semibold text-white outline-none transition hover:bg-[#59396D] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86] disabled:opacity-40"
+            >
+              Clear
+            </button>
+          </div>
           <div className="flex max-h-56 min-h-0 flex-col gap-3 overflow-y-auto md:max-h-none rounded-xl border-2 border-[#CFDCC9] bg-white/70 p-3">
             {[...categoryGroups].map(([groupName, items]) => (
               <div key={groupName}>
@@ -458,34 +556,6 @@ export default function Timer({
           </div>
         </fieldset>
 
-        {error && (
-          <p role="alert" className="text-sm font-semibold text-[#9B2C2C]">
-            {error}
-          </p>
-        )}
-
-        {status === "running" ? (
-          <button
-            type="button"
-            onClick={giveUp}
-            className="rounded-full px-4 py-2 text-base font-semibold underline underline-offset-4 outline-none hover:text-[#6E4A86] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86]"
-          >
-            Give up
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={start}
-            disabled={starting}
-            className="rounded-full bg-[#6E4A86] px-8 py-3 text-lg font-semibold text-white outline-none transition hover:bg-[#59396D] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86] disabled:opacity-60"
-          >
-            {starting
-              ? "Starting..."
-              : status === "done"
-                ? "Start another session"
-                : "Start session"}
-          </button>
-        )}
       </div>
       {showHatchScene && eggProgress?.hatched && (
         <HatchScene

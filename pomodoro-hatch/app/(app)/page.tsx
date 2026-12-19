@@ -1,10 +1,14 @@
 import { Suspense } from "react";
 import Timer from "@/components/Timer";
+import StatsPanel from "@/components/StatsPanel";
+import NotesPanel from "@/components/NotesPanel";
+import TodoPanel from "@/components/TodoPanel";
 import { createClient } from "@/lib/supabase/server";
 import {
   DEFAULT_SESSIONS_NEEDED,
   type ActiveSession,
   type EggSnapshot,
+  type SessionSummary,
 } from "@/lib/game";
 
 // This component reads from the database, so it can only run when a real
@@ -89,11 +93,73 @@ async function TimerWithEgg() {
     console.error("home: could not load categories", categoriesError);
   }
 
+  // Data for the side panels. The 200 newest sessions are plenty for "today",
+  // "last 7 days" and "recent" (200 half-hour sessions is 100 hours). The
+  // browser works out which of them fall on the visitor's own "today".
+  const { data: sessionRows, error: sessionsError } = await supabase
+    .from("focus_sessions")
+    .select(
+      "id, task, status, started_at, duration_seconds, session_categories(categories(id, name))",
+    )
+    .order("started_at", { ascending: false })
+    .limit(200);
+
+  if (sessionsError) {
+    console.error("home: could not load sessions", sessionsError);
+  }
+
+  const sessions: SessionSummary[] = (sessionRows ?? []).map((row) => ({
+    id: row.id,
+    task: row.task,
+    status: row.status,
+    startedAt: row.started_at,
+    durationSeconds: row.duration_seconds,
+    // Each link row embeds its category. Depending on how Supabase describes
+    // the relationship, that arrives as one object or a one-item list, so we
+    // accept both and flatten to a plain list of {id, name}.
+    categories: (row.session_categories ?? []).flatMap((link) =>
+      Array.isArray(link.categories)
+        ? link.categories
+        : link.categories
+          ? [link.categories]
+          : [],
+    ),
+  }));
+
+  const { data: notesRow, error: notesError } = await supabase
+    .from("notes")
+    .select("content")
+    .maybeSingle();
+
+  if (notesError) {
+    console.error("home: could not load notes", notesError);
+  }
+
+  const { data: todoRows, error: todosError } = await supabase
+    .from("todos")
+    .select("id, text, done")
+    .order("created_at");
+
+  if (todosError) {
+    console.error("home: could not load todos", todosError);
+  }
+
+  // The Timer places these on the right of the screen, top to bottom:
+  // today's focus, time by category, to-do list, quick notes.
   return (
     <Timer
       initialEgg={initialEgg}
       initialSession={initialSession}
       categories={categories ?? []}
+      statsPanel={<StatsPanel sessions={sessions} />}
+      toolsPanel={
+        // A fragment (no wrapper element), so the Timer controls the spacing
+        // between these two boxes.
+        <>
+          <TodoPanel initialTodos={todoRows ?? []} />
+          <NotesPanel initialContent={notesRow?.content ?? ""} />
+        </>
+      }
     />
   );
 }
