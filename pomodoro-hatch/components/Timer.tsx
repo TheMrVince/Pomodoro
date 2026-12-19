@@ -5,7 +5,10 @@ import { motion, useReducedMotion } from "framer-motion";
 import HatchScene from "@/components/HatchScene";
 import {
   DEFAULT_SESSIONS_NEEDED,
+  MAX_CATEGORIES_PER_SESSION,
+  MIN_CATEGORIES_PER_SESSION,
   type ActiveSession,
+  type Category,
   type EggSnapshot,
 } from "@/lib/game";
 import {
@@ -34,9 +37,11 @@ function formatTime(ms: number) {
 export default function Timer({
   initialEgg,
   initialSession,
+  categories,
 }: {
   initialEgg: EggSnapshot;
   initialSession: ActiveSession | null;
+  categories: Category[];
 }) {
   // The server tells us how warm the egg is when the page loads. After that,
   // this state is updated whenever a session completes.
@@ -46,6 +51,10 @@ export default function Timer({
   // still counting down, or (if the time ran out while the user was away)
   // already "done", which makes the effect below report it to the server.
   const [task, setTask] = useState(initialSession?.task ?? "");
+  // The ids of the categories ticked in the picker.
+  const [categoryIds, setCategoryIds] = useState<string[]>(
+    initialSession?.categoryIds ?? [],
+  );
   const [status, setStatus] = useState<Status>(
     initialSession
       ? initialSession.remainingMs > 0
@@ -145,13 +154,39 @@ export default function Timer({
 
   // Starting is now a conversation with the server: we ask it to begin a
   // session, and it tells us how long the session lasts.
+  // Tick or untick one category. At the maximum, further ticks are ignored
+  // (the unticked boxes are also disabled below).
+  function toggleCategory(id: string) {
+    setCategoryIds((current) =>
+      current.includes(id)
+        ? current.filter((c) => c !== id)
+        : current.length < MAX_CATEGORIES_PER_SESSION
+          ? [...current, id]
+          : current,
+    );
+  }
+
+  // Group the flat list into { "Academics": [Math, ...], ... }. Map keeps the
+  // order the server sent (already sorted by sort_order).
+  const categoryGroups = new Map<string, Category[]>();
+  for (const category of categories) {
+    const list = categoryGroups.get(category.group_name) ?? [];
+    list.push(category);
+    categoryGroups.set(category.group_name, list);
+  }
+
   async function start() {
+    if (categoryIds.length < MIN_CATEGORIES_PER_SESSION) {
+      setError("Pick at least one category.");
+      return;
+    }
+
     setStarting(true);
     setError(null);
     setEggProgress(null);
     setResumed(false);
 
-    const result = await startSession(task);
+    const result = await startSession(task, categoryIds);
     setStarting(false);
 
     if (!result.ok) {
@@ -228,7 +263,12 @@ export default function Timer({
             : "Your timer finished.";
 
   return (
-    <section className="mx-auto flex min-h-[calc(100vh-3.5rem)] w-full max-w-md flex-col items-center justify-center gap-6 px-6 py-10">
+    // Phones: one column, the page may scroll. Wider screens (md and up): two
+    // columns that fill exactly the space under the 3.5rem header, so the
+    // page itself never scrolls (the category list scrolls inside its box).
+    <section className="mx-auto flex min-h-[calc(100vh-3.5rem)] w-full max-w-md flex-col items-center justify-center gap-6 px-6 py-10 md:h-[calc(100dvh-3.5rem)] md:min-h-0 md:max-w-4xl md:flex-row md:gap-12 md:overflow-hidden md:py-4">
+      {/* LEFT: title, egg, clock, progress, status */}
+      <div className="flex w-full flex-col items-center gap-4 md:flex-1">
       <h1
         className="text-2xl font-medium tracking-wide"
         style={{ fontFamily: "var(--font-fredoka)" }}
@@ -236,7 +276,7 @@ export default function Timer({
         Hatch
       </h1>
 
-      <div className="relative w-full max-w-[320px]">
+      <div className="relative w-full max-w-[320px] md:max-w-[min(320px,38dvh)]">
         <svg
           viewBox="0 0 320 320"
           className="h-auto w-full"
@@ -351,13 +391,10 @@ export default function Timer({
         </div>
       )}
 
-      {error && (
-        <p role="alert" className="text-sm font-semibold text-[#9B2C2C]">
-          {error}
-        </p>
-      )}
+      </div>
 
-      <div className="flex w-full max-w-xs flex-col items-center gap-4">
+      {/* RIGHT: task, categories, start button */}
+      <div className="flex min-h-0 w-full max-w-xs flex-col items-center gap-4 md:max-h-full md:flex-1">
         <div className="w-full">
           <label htmlFor="task" className="mb-1 block text-sm font-semibold">
             Task
@@ -372,6 +409,60 @@ export default function Timer({
             className="w-full rounded-xl border-2 border-[#CFDCC9] bg-white/70 px-4 py-2.5 text-base outline-none transition placeholder:text-[#25332B]/40 focus-visible:border-[#6E4A86] disabled:opacity-60"
           />
         </div>
+
+        <fieldset
+          disabled={status === "running"}
+          className="flex min-h-0 w-full min-w-0 flex-col disabled:opacity-60"
+        >
+          <legend className="mb-1 text-sm font-semibold">
+            Categories{" "}
+            <span className="font-normal">
+              (pick 1 to {MAX_CATEGORIES_PER_SESSION})
+            </span>
+          </legend>
+          <div className="flex max-h-56 min-h-0 flex-col gap-3 overflow-y-auto md:max-h-none rounded-xl border-2 border-[#CFDCC9] bg-white/70 p-3">
+            {[...categoryGroups].map(([groupName, items]) => (
+              <div key={groupName}>
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6E4A86]">
+                  {groupName}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {items.map((category) => {
+                    const checked = categoryIds.includes(category.id);
+                    const atLimit =
+                      !checked &&
+                      categoryIds.length >= MAX_CATEGORIES_PER_SESSION;
+                    return (
+                      <label
+                        key={category.id}
+                        className={`cursor-pointer rounded-full border-2 px-3 py-1 text-sm transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#6E4A86] ${
+                          checked
+                            ? "border-[#6E4A86] bg-[#6E4A86] text-white"
+                            : "border-[#CFDCC9] bg-white"
+                        } ${atLimit ? "opacity-40" : ""}`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="sr-only"
+                          checked={checked}
+                          disabled={atLimit}
+                          onChange={() => toggleCategory(category.id)}
+                        />
+                        {category.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+
+        {error && (
+          <p role="alert" className="text-sm font-semibold text-[#9B2C2C]">
+            {error}
+          </p>
+        )}
 
         {status === "running" ? (
           <button

@@ -51,7 +51,9 @@ async function TimerWithEgg() {
   // (startSession keeps at most one running, but we take the newest to be safe.)
   const { data: running, error: runningError } = await supabase
     .from("focus_sessions")
-    .select("id, task, started_at, duration_seconds")
+    .select(
+      "id, task, started_at, duration_seconds, session_categories(category_id)",
+    )
     .eq("status", "running")
     .order("started_at", { ascending: false })
     .limit(1)
@@ -67,12 +69,33 @@ async function TimerWithEgg() {
     initialSession = {
       id: running.id,
       task: running.task ?? "",
+      categoryIds: (running.session_categories ?? []).map(
+        (link) => link.category_id,
+      ),
       remainingMs: running.duration_seconds * 1000 - elapsedMs,
       durationSeconds: running.duration_seconds,
     };
   }
 
-  return <Timer initialEgg={initialEgg} initialSession={initialSession} />;
+  // The list of categories for the picker. Everyone sees the same rows, but
+  // we still read them here (inside Suspense) because the query needs the
+  // visitor's login. Sorted so the picker order is stable.
+  const { data: categories, error: categoriesError } = await supabase
+    .from("categories")
+    .select("id, name, group_name")
+    .order("sort_order");
+
+  if (categoriesError) {
+    console.error("home: could not load categories", categoriesError);
+  }
+
+  return (
+    <Timer
+      initialEgg={initialEgg}
+      initialSession={initialSession}
+      categories={categories ?? []}
+    />
+  );
 }
 
 // Shown for a moment while the server looks up the egg.

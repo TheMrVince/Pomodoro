@@ -7,6 +7,18 @@
 // when no egg exists yet, or right after one has hatched.
 export const DEFAULT_SESSIONS_NEEDED = 5;
 
+// Every session needs at least 1 category and at most this many. The server
+// enforces both; the picker in the browser only mirrors them for convenience.
+export const MIN_CATEGORIES_PER_SESSION = 1;
+export const MAX_CATEGORIES_PER_SESSION = 3;
+
+// One row of the categories table (what a session can be about).
+export type Category = {
+  id: string;
+  name: string;
+  group_name: string;
+};
+
 // A snapshot of how warm the current egg is.
 export type EggSnapshot = {
   progress: number; // completed sessions so far
@@ -19,6 +31,7 @@ export type EggSnapshot = {
 export type ActiveSession = {
   id: string;
   task: string;
+  categoryIds: string[]; // what the running session was filed under
   remainingMs: number; // zero or negative means the time ran out while away
   durationSeconds: number;
 };

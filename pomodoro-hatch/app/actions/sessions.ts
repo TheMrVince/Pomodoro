@@ -2,7 +2,11 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { DEFAULT_SESSIONS_NEEDED } from "@/lib/game";
+import {
+  DEFAULT_SESSIONS_NEEDED,
+  MAX_CATEGORIES_PER_SESSION,
+  MIN_CATEGORIES_PER_SESSION,
+} from "@/lib/game";
 
 // How long a session lasts. The SERVER owns this number, so the browser
 // cannot change it. For testing, put SESSION_DURATION_SECONDS=10 in
@@ -44,7 +48,10 @@ export type CompleteSessionResult =
 // =====================================================================
 // startSession
 // =====================================================================
-export async function startSession(task: string): Promise<StartSessionResult> {
+export async function startSession(
+  task: string,
+  categoryIds: string[],
+): Promise<StartSessionResult> {
   // Step 1: Who is asking? The user client reads the login cookie.
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getClaims();
@@ -52,6 +59,24 @@ export async function startSession(task: string): Promise<StartSessionResult> {
 
   if (!userId) {
     return { ok: false, error: "Please log in first." };
+  }
+
+  // Public endpoint: check the categories before changing anything, so a bad
+  // request cannot even abandon the user's running session. We only check the
+  // SHAPE here (a list of text ids, within the limits). Whether each id is a
+  // real category is checked by the database's foreign key when we save.
+  const uniqueCategoryIds = Array.isArray(categoryIds)
+    ? [...new Set(categoryIds.filter((id) => typeof id === "string" && id))]
+    : [];
+
+  if (uniqueCategoryIds.length < MIN_CATEGORIES_PER_SESSION) {
+    return { ok: false, error: "Pick at least one category." };
+  }
+  if (uniqueCategoryIds.length > MAX_CATEGORIES_PER_SESSION) {
+    return {
+      ok: false,
+      error: `Pick at most ${MAX_CATEGORIES_PER_SESSION} categories.`,
+    };
   }
 
   // From here on we use the admin client, which skips Row Level Security.
@@ -97,29 +122,35 @@ export async function startSession(task: string): Promise<StartSessionResult> {
     eggId = newEgg.id;
   }
 
-  // Step 4: Save the session. We do NOT send started_at. The database fills
-  // it in with its own clock, so the browser cannot fake a start time.
+  // Step 4: Save the session and its categories in ONE database transaction
+  // (the start_focus_session function), so a session can never exist without
+  // its categories. We do NOT send started_at. The database fills it in with
+  // its own clock, so the browser cannot fake a start time.
   const cleanTask = typeof task === "string" ? task.trim().slice(0, 100) : "";
 
-  const { data: session, error: insertError } = await admin
-    .from("focus_sessions")
-    .insert({
-      user_id: userId,
-      egg_id: eggId,
-      task: cleanTask || null,
-      duration_seconds: DURATION_SECONDS,
-    })
-    .select("id")
-    .single();
+  const { data: sessionId, error: insertError } = await admin.rpc(
+    "start_focus_session",
+    {
+      p_user_id: userId,
+      p_egg_id: eggId,
+      p_task: cleanTask || null,
+      p_duration: DURATION_SECONDS,
+      p_category_ids: uniqueCategoryIds,
+    },
+  );
 
-  if (insertError || !session) {
+  if (insertError || !sessionId) {
+    // 23503 = foreign key violation: one of the ids is not a real category.
+    if (insertError?.code === "23503") {
+      return { ok: false, error: "That category does not exist." };
+    }
     console.error("startSession: could not save session", insertError);
     return { ok: false, error: "Could not start your session." };
   }
 
   return {
     ok: true,
-    sessionId: session.id,
+    sessionId: sessionId as string,
     durationSeconds: DURATION_SECONDS,
   };
 }

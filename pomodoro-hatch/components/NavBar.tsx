@@ -15,7 +15,7 @@ export default function NavBar({ email }: { email?: string }) {
   const pathname = usePathname();
 
   return (
-    <header className="flex h-14 items-center justify-between px-6 text-sm">
+    <header className="flex h-14 items-center justify-between border-b-2 border-[#CFDCC9] bg-white/70 px-6 text-sm">
       <nav aria-label="Main" className="flex gap-5">
         {LINKS.map((link) => {
           const active = pathname === link.href;
