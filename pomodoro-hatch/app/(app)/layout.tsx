@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import NavBar from "@/components/NavBar";
+import { SoundProvider } from "@/components/SoundSettings";
 import { createClient } from "@/lib/supabase/server";
 
 // Reading the login cookie to find the user's email is "request-time" work:
@@ -23,12 +24,16 @@ export default function AppLayout({
 }) {
   return (
     <div className="min-h-screen bg-[#E9F0E4] text-[#25332B]">
-      {/* The links and Log out button appear instantly. The email fills in
-          as soon as the server has looked up who is logged in. */}
-      <Suspense fallback={<NavBar />}>
-        <NavBarWithUser />
-      </Suspense>
-      <main>{children}</main>
+      {/* The sound settings are shared by the NavBar (where you change them)
+          and the Timer (which plays the sound), so both sit inside it. */}
+      <SoundProvider>
+        {/* The links and Log out button appear instantly. The email fills in
+            as soon as the server has looked up who is logged in. */}
+        <Suspense fallback={<NavBar />}>
+          <NavBarWithUser />
+        </Suspense>
+        <main>{children}</main>
+      </SoundProvider>
     </div>
   );
 }

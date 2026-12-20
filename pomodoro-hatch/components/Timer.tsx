@@ -18,6 +18,14 @@ import {
   abandonSession,
   type HatchedCreature,
 } from "@/app/actions/sessions";
+import { prepareAudio } from "@/lib/sound";
+import { useSound } from "@/components/SoundSettings";
+
+// Breaks are kept entirely in the browser: nothing is saved, because there is
+// nothing to protect (unlike a session, a break earns no reward). A short one
+// follows a session; a longer one follows a hatch.
+const BREAK_SECONDS = 5 * 60;
+const LONG_BREAK_SECONDS = 15 * 60;
 
 // Only used to show the clock before a session starts. The real duration
 // always comes from the server when a session begins.
@@ -26,7 +34,7 @@ const DEFAULT_DURATION_MS = 30 * 60 * 1000;
 const RING_RADIUS = 148;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-type Status = "idle" | "running" | "done";
+type Status = "idle" | "running" | "done" | "break";
 
 function formatTime(ms: number) {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
@@ -99,6 +107,12 @@ export default function Timer({
   const reduceMotion = useReducedMotion();
   const router = useRouter();
 
+  // The sound settings live in the NavBar's Settings window and are shared
+  // through SoundProvider. The Timer only needs to play the chime.
+  const { chime } = useSound();
+  // The session length to go back to when a break ends.
+  const sessionDurationRef = useRef(DEFAULT_DURATION_MS);
+
   // A resumed session arrives as "time remaining". Once the page is in the
   // browser, turn that into an end timestamp using this device's clock.
   // (Date.now() is read here, not while rendering, so the server and the
@@ -112,14 +126,20 @@ export default function Timer({
 
   // The countdown is computed from a fixed end timestamp, never by counting
   // ticks, so it stays accurate even when the browser throttles a background tab.
+  // The same countdown drives both a session and a break.
   useEffect(() => {
-    if (status !== "running" || endsAt === null) return;
+    if ((status !== "running" && status !== "break") || endsAt === null) return;
 
     const tick = () => {
       const left = endsAt - Date.now();
       if (left <= 0) {
-        setRemaining(0);
-        setStatus("done");
+        chime();
+        if (status === "running") {
+          setRemaining(0);
+          setStatus("done");
+        } else {
+          finishBreak();
+        }
       } else {
         setRemaining(left);
       }
@@ -127,11 +147,16 @@ export default function Timer({
 
     const id = setInterval(tick, 250);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, endsAt]);
 
   useEffect(() => {
     document.title =
-      status === "running" ? `${formatTime(remaining)} - Hatch` : "Hatch";
+      status === "running"
+        ? `${formatTime(remaining)} - Hatch`
+        : status === "break"
+          ? `${formatTime(remaining)} - Break`
+          : "Hatch";
   }, [status, remaining]);
 
   // When the countdown reaches zero, tell the server. The server checks the
@@ -187,7 +212,37 @@ export default function Timer({
     categoryGroups.set(category.group_name, list);
   }
 
+  // Begin a break. Nothing is sent to the server. A hatch earns the longer one.
+  function startBreak() {
+    prepareAudio();
+    const ms =
+      (eggProgress?.hatched ? LONG_BREAK_SECONDS : BREAK_SECONDS) * 1000;
+
+    sessionDurationRef.current = durationMs; // remember it for afterwards
+    setError(null);
+    setDurationMs(ms);
+    setEndsAt(Date.now() + ms);
+    setRemaining(ms);
+    setStatus("break");
+  }
+
+  // The break is over (it ran out, or the user skipped it): back to idle,
+  // ready for the next session, with the clock showing a full session again.
+  function finishBreak() {
+    setStatus("idle");
+    setEndsAt(null);
+    setDurationMs(sessionDurationRef.current);
+    setRemaining(sessionDurationRef.current);
+    setSessionId(null);
+    setEggProgress(null);
+    setResumed(false);
+  }
+
   async function start() {
+    // Clicking Start is the moment the browser allows sound, so unlock it now,
+    // before the await below (after an await it no longer counts as a click).
+    prepareAudio();
+
     if (task.trim().length === 0) {
       setError("Name your task first.");
       return;
@@ -239,8 +294,12 @@ export default function Timer({
 
   const progress = status === "done" ? 1 : 1 - remaining / durationMs;
 
+  // During a break the ring still fills, but the egg stays calm and uncracked:
+  // the cracks and wobble belong to a session, not to resting.
+  const crackProgress = status === "break" ? 0 : progress;
+
   const wobble =
-    reduceMotion || status === "idle"
+    reduceMotion || status === "idle" || status === "break"
       ? { animate: { rotate: 0 }, transition: { duration: 0.3 } }
       : status === "running"
         ? {
@@ -270,7 +329,9 @@ export default function Timer({
   const message =
     status === "idle"
       ? ""
-      : status === "running"
+      : status === "break"
+        ? "Break time. Stretch, sip some water, rest your eyes."
+        : status === "running"
         ? resumed
           ? "Welcome back. Your session is still going."
           : "Your egg is warming. Stay with your task."
@@ -319,7 +380,7 @@ export default function Timer({
         }`}
         style={{ fontFamily: "var(--font-fredoka)" }}
       >
-        {showTaskTitle ? task.trim() : "Hatch"}
+        {showTaskTitle ? task.trim() : status === "break" ? "Break" : "Hatch"}
       </h1>
 
       <div className="relative w-full max-w-[320px] xl:max-w-[min(320px,34dvh)]">
@@ -376,11 +437,11 @@ export default function Timer({
             >
               <path
                 d="M130 112 L145 132 L135 150 L152 168"
-                opacity={progress > 0.5 ? 1 : 0}
+                opacity={crackProgress > 0.5 ? 1 : 0}
               />
               <path
                 d="M192 122 L180 142 L196 160"
-                opacity={progress > 0.8 ? 1 : 0}
+                opacity={crackProgress > 0.8 ? 1 : 0}
               />
             </g>
           </motion.g>
@@ -451,20 +512,42 @@ export default function Timer({
         >
           Give up
         </button>
-      ) : (
+      ) : status === "break" ? (
         <button
           type="button"
-          onClick={start}
-          disabled={starting}
-          className="rounded-full bg-[#6E4A86] px-12 py-4 text-2xl font-semibold text-white outline-none transition hover:bg-[#59396D] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86] disabled:opacity-60"
+          onClick={finishBreak}
+          className="rounded-full px-4 py-2 text-base font-semibold underline underline-offset-4 outline-none hover:text-[#6E4A86] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86]"
         >
-          {starting
-            ? "Starting..."
-            : status === "done"
-              ? "Start another session"
-              : "Start session"}
+          Skip break
         </button>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={start}
+            disabled={starting}
+            className="rounded-full bg-[#6E4A86] px-12 py-4 text-2xl font-semibold text-white outline-none transition hover:bg-[#59396D] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86] disabled:opacity-60"
+          >
+            {starting
+              ? "Starting..."
+              : status === "done"
+                ? "Start another session"
+                : "Start session"}
+          </button>
+          {/* Offered once the session has been saved. A hatch earns the
+              longer break. */}
+          {status === "done" && !saving && (
+            <button
+              type="button"
+              onClick={startBreak}
+              className="rounded-full border-2 border-[#6E4A86] px-6 py-2 text-base font-semibold text-[#6E4A86] outline-none transition hover:bg-[#6E4A86]/10 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6E4A86]"
+            >
+              Take a {eggProgress?.hatched ? 15 : 5}-minute break
+            </button>
+          )}
+        </>
       )}
+
       </div>
 
       {/* LEFT: task and categories */}
