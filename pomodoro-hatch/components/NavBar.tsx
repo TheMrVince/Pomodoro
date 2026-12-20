@@ -8,6 +8,7 @@ import { useSound } from "@/components/SoundSettings";
 
 const LINKS = [
   { href: "/", label: "Timer" },
+  { href: "/stats", label: "Stats" },
   { href: "/collection", label: "Collection" },
 ];
 
