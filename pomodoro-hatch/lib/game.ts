@@ -43,6 +43,23 @@ export type SessionSummary = {
   categories: { id: string; name: string }[];
 };
 
+// One FINISHED session, as the stats page needs it. Times are ISO text so the
+// whole thing can travel from the server to the browser. "group" is the
+// bigger bucket a category belongs to (Academics, Exercise & wellness, ...).
+export type StatsSession = {
+  id: string;
+  startedAt: string;
+  durationSeconds: number;
+  categories: { id: string; name: string; group: string }[];
+};
+
+// The creature the user hatched most recently (shown on the stats page).
+export type LastCreature = {
+  name: string;
+  rarity: string;
+  hatchedAt: string; // ISO text, formatted in the browser's time zone
+};
+
 // A snapshot of how warm the current egg is.
 export type EggSnapshot = {
   progress: number; // completed sessions so far
