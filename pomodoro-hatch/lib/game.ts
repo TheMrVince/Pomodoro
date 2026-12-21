@@ -43,6 +43,11 @@ export type SessionSummary = {
   categories: { id: string; name: string }[];
 };
 
+// The after-session questions are answered on a 1 to 10 scale. The server
+// checks this range, and the database enforces it too (migration 0005).
+export const RATING_MIN = 1;
+export const RATING_MAX = 10;
+
 // One FINISHED session, as the stats page needs it. Times are ISO text so the
 // whole thing can travel from the server to the browser. "group" is the
 // bigger bucket a category belongs to (Academics, Exercise & wellness, ...).

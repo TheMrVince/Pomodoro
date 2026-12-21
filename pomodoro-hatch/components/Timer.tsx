@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import HatchScene from "@/components/HatchScene";
+import ResultsForm from "@/components/ResultsForm";
 import {
   DEFAULT_SESSIONS_NEEDED,
   MAX_CATEGORIES_PER_SESSION,
@@ -101,6 +102,9 @@ export default function Timer({
   } | null>(null);
   // True while the hatching animation is on screen.
   const [showHatchScene, setShowHatchScene] = useState(false);
+  // True from the moment a finished session is saved until the user answers
+  // the after-session questions (or skips them).
+  const [resultsOpen, setResultsOpen] = useState(false);
   // Remembers which session we already sent to the server, so it is only
   // ever sent once (React can run effects twice while developing).
   const submittedRef = useRef<string | null>(null);
@@ -177,6 +181,7 @@ export default function Timer({
           hatched: result.hatched,
         });
         if (result.hatched) setShowHatchScene(true);
+        setResultsOpen(true);
         // After a hatch, the next session will start a brand new egg.
         setCurrentEgg(
           result.hatched
@@ -235,6 +240,7 @@ export default function Timer({
     setRemaining(sessionDurationRef.current);
     setSessionId(null);
     setEggProgress(null);
+    setResultsOpen(false);
     setResumed(false);
   }
 
@@ -255,6 +261,7 @@ export default function Timer({
     setStarting(true);
     setError(null);
     setEggProgress(null);
+    setResultsOpen(false);
     setResumed(false);
 
     const result = await startSession(task, categoryIds);
@@ -291,6 +298,9 @@ export default function Timer({
   // Show the task as the title only while the session runs (and only if it
   // has a name; sessions from before names were required may not).
   const showTaskTitle = status === "running" && task.trim().length > 0;
+
+  // The results questions show only for a saved, finished session.
+  const showResults = status === "done" && resultsOpen && sessionId !== null;
 
   const progress = status === "done" ? 1 : 1 - remaining / durationMs;
 
@@ -358,7 +368,7 @@ export default function Timer({
           column, with extra space between them. */}
       <aside
         aria-label="Your stats, to-do list and notes"
-        className="order-3 w-full max-w-xs justify-self-center md:col-span-2 xl:order-3 xl:col-span-1 xl:col-start-3 xl:row-start-1 xl:max-h-full xl:justify-self-start xl:overflow-y-auto"
+        className={`order-3 w-full max-w-xs justify-self-center md:col-span-2 xl:order-3 xl:col-span-1 xl:col-start-3 xl:row-start-1 xl:max-h-full xl:justify-self-start xl:overflow-y-auto ${showResults ? "hidden" : ""}`}
       >
         <div
           className={`flex flex-col ${status === "running" ? "gap-10" : "gap-4"}`}
@@ -380,10 +390,27 @@ export default function Timer({
         }`}
         style={{ fontFamily: "var(--font-fredoka)" }}
       >
-        {showTaskTitle ? task.trim() : status === "break" ? "Break" : "Hatch"}
+        {showTaskTitle
+          ? task.trim()
+          : status === "break"
+            ? "Break"
+            : showResults
+              ? "Results"
+              : "Hatch"}
       </h1>
 
-      <div className="relative w-full max-w-[320px] xl:max-w-[min(320px,34dvh)]">
+      {/* After a finished session the egg and clock step aside for the
+          results questions. They come back once the user answers or skips. */}
+      {showResults && sessionId && (
+        <ResultsForm
+          sessionId={sessionId}
+          onDone={() => setResultsOpen(false)}
+        />
+      )}
+
+      <div
+        className={`relative w-full max-w-[320px] xl:max-w-[min(320px,34dvh)] ${showResults ? "hidden" : ""}`}
+      >
         <svg
           viewBox="0 0 320 320"
           className="h-auto w-full"
@@ -451,7 +478,7 @@ export default function Timer({
       <p
         role="timer"
         aria-live="off"
-        className="text-6xl font-medium tabular-nums"
+        className={`text-6xl font-medium tabular-nums ${showResults ? "hidden" : ""}`}
         style={{ fontFamily: "var(--font-fredoka)" }}
       >
         {formatTime(remaining)}
@@ -481,23 +508,6 @@ export default function Timer({
         {message}
       </p>
 
-      {eggProgress?.hatched && (
-        <div className="w-full max-w-xs rounded-2xl border-2 border-[#6E4A86] bg-white/70 px-5 py-4 text-center">
-          <p className="text-sm font-semibold uppercase tracking-wide text-[#6E4A86]">
-            {eggProgress.hatched.rarity}
-          </p>
-          <p
-            className="text-2xl font-medium"
-            style={{ fontFamily: "var(--font-fredoka)" }}
-          >
-            {eggProgress.hatched.name}
-          </p>
-          {eggProgress.hatched.description && (
-            <p className="mt-1 text-sm">{eggProgress.hatched.description}</p>
-          )}
-        </div>
-      )}
-
       {error && (
         <p role="alert" className="text-center text-sm font-semibold text-[#9B2C2C]">
           {error}
@@ -520,7 +530,7 @@ export default function Timer({
         >
           Skip break
         </button>
-      ) : (
+      ) : showResults ? null : (
         <>
           <button
             type="button"
@@ -556,7 +566,7 @@ export default function Timer({
           numbers (col-start) keep the egg centered even while this is hidden. */}
       <div
         className={`order-2 min-h-0 w-full max-w-xs flex-col items-center gap-4 justify-self-center xl:order-1 xl:col-start-1 xl:row-start-1 xl:max-h-full xl:justify-self-end ${
-          status === "running" ? "hidden" : "flex"
+          status === "running" || showResults ? "hidden" : "flex"
         }`}
       >
         <div className="w-full">
