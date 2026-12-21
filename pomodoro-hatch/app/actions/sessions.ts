@@ -6,6 +6,8 @@ import {
   DEFAULT_SESSIONS_NEEDED,
   MAX_CATEGORIES_PER_SESSION,
   MIN_CATEGORIES_PER_SESSION,
+  RATING_MAX,
+  RATING_MIN,
 } from "@/lib/game";
 
 // How long a session lasts. The SERVER owns this number, so the browser
@@ -410,6 +412,72 @@ export async function abandonSession(
   if (error) {
     console.error("abandonSession: could not update session", error);
     return { ok: false, error: "Could not give up the session." };
+  }
+
+  return { ok: true };
+}
+// =====================================================================
+// saveSessionResults: the after-session questions. Two answers, each a whole
+// number from 1 to 10. Like every Server Action this is a public endpoint, so
+// we check the numbers ourselves instead of trusting the form.
+// =====================================================================
+export type SaveSessionResultsResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+function isValidRating(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= RATING_MIN &&
+    value <= RATING_MAX
+  );
+}
+
+export async function saveSessionResults(
+  sessionId: string,
+  satisfaction: number,
+  awakeness: number,
+): Promise<SaveSessionResultsResult> {
+  if (typeof sessionId !== "string" || sessionId.length === 0) {
+    return { ok: false, error: "Invalid session." };
+  }
+  if (!isValidRating(satisfaction) || !isValidRating(awakeness)) {
+    return {
+      ok: false,
+      error: `Pick a number from ${RATING_MIN} to ${RATING_MAX} for both questions.`,
+    };
+  }
+
+  // Who is asking?
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getClaims();
+  const userId = authData?.claims?.sub;
+
+  if (!userId) {
+    return { ok: false, error: "Please log in first." };
+  }
+
+  // Only THIS user's session, only if it was really finished, and only if it
+  // has not been rated yet (.is("satisfaction", null)), so the answers are
+  // given once and cannot be rewritten later. Both answers are saved
+  // together in one update.
+  const admin = createAdminClient();
+  const { data: updated, error } = await admin
+    .from("focus_sessions")
+    .update({ satisfaction, awakeness })
+    .eq("id", sessionId)
+    .eq("user_id", userId)
+    .eq("status", "completed")
+    .is("satisfaction", null)
+    .select("id");
+
+  if (error) {
+    console.error("saveSessionResults: could not save", error);
+    return { ok: false, error: "Could not save your answers." };
+  }
+  if (!updated || updated.length === 0) {
+    return { ok: false, error: "This session can't be rated (or already was)." };
   }
 
   return { ok: true };
